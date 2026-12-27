@@ -1,1 +1,137 @@
 # Orthologus_protein_prediction
+import pandas as pd
+import requests
+from tqdm import tqdm
+!pip install fair-esm
+import torch
+import esm
+
+# Load ESM-2 (650M param model is a good size vs. speed tradeoff)
+model, alphabet = esm.pretrained.esm2_t33_650M_UR50D()
+batch_converter = alphabet.get_batch_converter()
+model.eval() # Removed .cuda() to run on CPU
+import pandas as pd
+
+# Load your sequence pair dataset
+df = pd.read_csv("/content/ortholog_pairs_final.csv")
+
+# Optional: Drop missing or very short sequences
+df = df[df['sequence_1'].str.len() > 20]
+df = df[df['sequence_2'].str.len() > 20]
+from sklearn.model_selection import train_test_split
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.metrics import classification_report, confusion_matrix, accuracy_score
+from sklearn.model_selection import train_test_split
+
+# Step 1: Split first
+train_df, test_df = train_test_split(df, test_size=0.2, random_state=42)
+def get_esm_embedding(sequence):
+    batch_labels, batch_strs, batch_tokens = batch_converter([("protein", sequence)])
+    with torch.no_grad():
+        results = model(batch_tokens, repr_layers=[33], return_contacts=False) # Removed .cuda()
+    token_representations = results["representations"][33]
+    # Use mean across tokens (excluding [CLS], [EOS])
+    embedding = token_representations[0, 1:-1].mean(0).cpu().numpy()
+    return embedding
+import numpy as np
+def extract_features(df_subset):
+    X = []
+    y = []
+    for _, row in tqdm(df_subset.iterrows(), total=len(df_subset)):
+        emb_A = get_esm_embedding(row['sequence_1'])
+        emb_B = get_esm_embedding(row['sequence_2'])
+        abs_diff = np.abs(emb_A - emb_B)
+        X.append(abs_diff)
+        y.append(row['label'])
+    return np.array(X), np.array(y)
+
+X_train, y_train = extract_features(train_df)
+X_test, y_test = extract_features(test_df)
+clf = RandomForestClassifier()
+clf.fit(X_train, y_train)
+y_pred = clf.predict(X_test)
+
+print("Accuracy:", accuracy_score(y_test, y_pred))
+print("Accuracy:", accuracy_score(y_test, y_pred))
+print("Confusion Matrix:\n", confusion_matrix(y_test, y_pred))
+print("Classification Report:\n", classification_report(y_test, y_pred))
+import torch
+import esm
+import numpy as np
+import joblib  # to load the trained model
+
+# --- Load the same ESM model you used for training ---
+model, alphabet = esm.pretrained.esm2_t33_650M_UR50D()
+batch_converter = alphabet.get_batch_converter()
+model.eval()  # model remains on CPU
+
+# --- Define the ESM embedding function ---
+def get_esm_embedding(sequence):
+    batch_labels, batch_strs, batch_tokens = batch_converter([("protein", sequence)])
+    with torch.no_grad():
+        results = model(batch_tokens, repr_layers=[33], return_contacts=False)
+    token_representations = results["representations"][33]
+    embedding = token_representations[0, 1:-1].mean(0).cpu().numpy()  # (1280,)
+    return embedding
+
+# --- Load the trained classifier (you should save this earlier with joblib.dump) ---
+clf = joblib.load("random_forest_trained.pkl")
+
+# 🔍 Input your two sequences here
+seq1 = "MAAAQLLLLTLSGLCSGLAAPRPLPAEKVFPDIFVKTKLDGADVYAKCQAACLAFTGAFKAVVIKGTGSTGSATTGEFGVVDYDPALSGPTSAQQPVLVRFGSKGQYVVVADIHPGLNINIGGHATLVLNSGTDGTTGGTIANVTGVVGRYVVQYAKYLLLQDLGVQRTAGANLVIHIGGTVKDFGRSSRFDASGRFGDKLIRDVIGVVVAGSDAQHYPDLKQTVVETVPTAVSLPVVEGRLPNATELHLALDP"  # Sequence A
+seq2 = "MAAAQLLLLTLSGLCSGLAAPRPLPAEKVFPDIFVKTKLDGADVYAKCQAACLAFTGAFKAVVIKGTGSTGSATTGEFGVVDYDPALSGPTSAQQPVLVRFGSKGQYVVVADIHPGLNINIGGHATLVLNSGTDGTTGGTIANVTGVVGRYVVQYAKYLLLQDLGVQRTAGANLVIHIGGTVKDFGRSSRFDASGRFGDKLIRDVIGVVVAGSDAQHYPDLKQTVVETVPTAVSLPVVEGRLPNATELHLALDP"  # Sequence B
+
+# --- Get embeddings and compute input vector ---
+emb1 = get_esm_embedding(seq1)
+emb2 = get_esm_embedding(seq2)
+input_vector = np.abs(emb1 - emb2).reshape(1, -1)  # 🔥 Must be (1, 1280)
+
+# --- Predict ---
+prediction = clf.predict(input_vector)[0]
+prob = clf.predict_proba(input_vector)[0][1]  # Probability of label 1 (conserved)
+
+# --- Output ---
+print("Prediction:", "Same function (1)" if prediction == 1 else "Diverged function (0)")
+print(f"Probability of same function: {prob:.4f}")
+import joblib
+
+# Save the trained Random Forest model to a file
+joblib.dump(clf, "random_forest_trained.pkl")
+import torch
+import esm
+import numpy as np
+import joblib  # to load the trained model
+
+# --- Load the same ESM model you used for training ---
+model, alphabet = esm.pretrained.esm2_t33_650M_UR50D()
+batch_converter = alphabet.get_batch_converter()
+model.eval()  # model remains on CPU
+
+# --- Define the ESM embedding function ---
+def get_esm_embedding(sequence):
+    batch_labels, batch_strs, batch_tokens = batch_converter([("protein", sequence)])
+    with torch.no_grad():
+        results = model(batch_tokens, repr_layers=[33], return_contacts=False)
+    token_representations = results["representations"][33]
+    embedding = token_representations[0, 1:-1].mean(0).cpu().numpy()  # (1280,)
+    return embedding
+
+# --- Load the trained classifier (you should save this earlier with joblib.dump) ---
+clf = joblib.load("random_forest_trained.pkl")
+
+# 🔍 Input your two sequences here
+seq1 = "MAAAQLLLLTLSGLCSGLAAPRPLPAEKVFPDIFVKTKLDGADVYAKCQAACLAFTGAFKAVVIKGTGSTGSATTGEFGVVDYDPALSGPTSAQQPVLVRFGSKGQYVVVADIHPGLNINIGGHATLVLNSGTDGTTGGTIANVTGVVGRYVVQYAKYLLLQDLGVQRTAGANLVIHIGGTVKDFGRSSRFDASGRFGDKLIRDVIGVVVAGSDAQHYPDLKQTVVETVPTAVSLPVVEGRLPNATELHLALDP"  # Sequence A
+seq2 = "MAAAQLLLLTLSGLCSGLAAPRPLPAEKVFPDIFVKTKLDGADVYAKCQAACLAFTGAFKAVVIKGTGSTGSATTGEFGVVDYDPALSGPTSAQQPVLVRFGSKGQYVVVADIHPGLNINIGGHATLVLNSGTDGTTGGTIANVTGVVGRYVVQYAKYLLLQDLGVQRTAGANLVIHIGGTVKDFGRSSRFDASGRFGDKLIRDVIGVVVAGSDAQHYPDLKQTVVETVPTAVSLPVVEGRLPNATELHLALDP"  # Sequence B
+
+# --- Get embeddings and compute input vector ---
+emb1 = get_esm_embedding(seq1)
+emb2 = get_esm_embedding(seq2)
+input_vector = np.abs(emb1 - emb2).reshape(1, -1)  # 🔥 Must be (1, 1280)
+
+# --- Predict ---
+prediction = clf.predict(input_vector)[0]
+prob = clf.predict_proba(input_vector)[0][1]  # Probability of label 1 (conserved)
+
+# --- Output ---
+print("Prediction:", "Same function (1)" if prediction == 1 else "Diverged function (0)")
+print(f"Probability of same function: {prob:.4f}")
